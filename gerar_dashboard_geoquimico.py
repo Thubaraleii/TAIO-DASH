@@ -87,6 +87,8 @@ MARCA_CINZA_CLARO = "#F2F2F2"
 MARCA_FONTE = "Montserrat, Arial, sans-serif"
 COR_PAINEL = "#262B3D"
 
+import sys as _sys_itx; _sys_itx.path.insert(0, str(Path(__file__).parent))
+import intrusivas as itx  # classes das intrusivas (corpo + Alto/Baixo-Ti)
 COR_SILL = "#49B18C"
 COR_DIQUE = "#AFEC7C"
 NOMES_CAMADAS = ["Teresina", "Serra Alta", "Irati", "Palermo", "Rio Bonito"]
@@ -270,6 +272,8 @@ def calcular_colunas(registros):
     sill_geom = gdf[gdf["formacao"] == "Soleira"].geometry.union_all()
     dique_geom = gdf[gdf["formacao"] == "Dique"].geometry.union_all()
     cores = dict(zip(NOMES_CAMADAS, CORES_CAMADAS))
+    _rot = itx.rotular(gdf)
+    classes_sill = [(r, _rot[_rot["unidade"] == r].geometry.union_all()) for r in itx.ROTULOS if itx.GRUPO_ROTULO[r] == "Soleira"]
 
     colunas, max_total = {}, 0.0
     for r in registros:
@@ -286,7 +290,8 @@ def calcular_colunas(registros):
         segs = []  # [nome, topo_m, base_m, cor]
         if no_sill:
             base_sill = max(ESPESSURA_MINIMA_SILL, z - elevacao_serra_alta(x, y, elevacao_fn))
-            segs.append(["Soleira (diabásio)", 0.0, base_sill, COR_SILL])
+            rot = next((r for r, g in classes_sill if g.contains(ponto)), "Soleira (diabásio)")
+            segs.append([rot, 0.0, base_sill, itx.COR_ROTULO.get(rot, COR_SILL)])
             piso = base_sill
         elif z <= QUATERNARIO_LIMIAR_REAL:
             segs.append(["Depósito quaternário", 0.0, QUATERNARIO_ESPESSURA_REAL, COR_QUATERNARIO])
@@ -898,7 +903,9 @@ def main():
     CORES_LITOLOGIA_MAPA["Dique"] = COR_DIQUE
     geojson_formacoes = None
     if LITOLOGIA_ATUALIZADA.exists():
-        gdf_formacoes = gpd.read_file(LITOLOGIA_ATUALIZADA).to_crs(4326)
+        gdf_formacoes = itx.rotular(gpd.read_file(LITOLOGIA_ATUALIZADA)).to_crs(4326)
+        gdf_formacoes["formacao"] = gdf_formacoes["unidade"]
+        CORES_LITOLOGIA_MAPA.update(itx.COR_ROTULO)
         gdf_formacoes["cor"] = gdf_formacoes["formacao"].map(CORES_LITOLOGIA_MAPA).fillna("#CCCCCC")
         gdf_formacoes["popup"] = gdf_formacoes["formacao"]
         geojson_formacoes = json.loads(gdf_formacoes[["formacao", "cor", "popup", "geometry"]].to_json())
@@ -1020,6 +1027,9 @@ def main():
             <td>{barra}</td>
         </tr>""")
     resumo_corpos_html = "".join(linhas_resumo)
+    _cl = itx.rotular(gpd.read_file(LITOLOGIA_ATUALIZADA))
+    _area = _cl[_cl["tipo"] == "intrusiva"].groupby("unidade")["area_km2"].sum()
+    classes_html = " · ".join(f'<span style="color:{c};font-size:14px">■</span> {r} {_area[r]:.2f} km²' for r, c in zip(itx.ROTULOS, itx.CORES) if r in _area)
 
     def montar_linhas_estatisticas(lista_stats):
         linhas = []
@@ -1194,7 +1204,8 @@ def main():
         <thead><tr><th>Corpo</th><th>Área</th><th>Volume</th><th>Polígonos</th><th>Classificação Ti</th></tr></thead>
         <tbody>{resumo_corpos_html}</tbody>
       </table>
-      <p class="nota-resumo">Área digitalizada em planta (poligon_intrusiva.shp) · volume estimado (sill: topografia real menos topo da Serra Alta, piso de 27m · dique: espessura mediana de campo de 6m × área) · classificação Ti das amostras de geoquímica (furo contam como soleira; 3 amostras de referência sem corpo associado ficam de fora)</p>
+      <p class="nota-resumo" style="opacity:.9">Área mapeada por classe: {classes_html}</p>
+      <p class="nota-resumo">Área digitalizada em planta (litologia atualizada) · volume estimado (sill: topografia real menos topo da Serra Alta, piso de 27m · dique: espessura mediana de campo de 6m × área) · classificação Ti das amostras de geoquímica (furo contam como soleira; 3 amostras de referência sem corpo associado ficam de fora)</p>
     </div>
   </div>
   <div class="painel col-graficos">
@@ -1372,7 +1383,7 @@ def main():
     if geojson_formacoes is not None:
         html_final += f"""
     var formacoesLayer = L.geoJSON({json.dumps(geojson_formacoes, ensure_ascii=False)}, {{
-        style: function(f) {{ return {{ color: '#000', weight: 0.5, fillColor: f.properties.cor, fillOpacity: 0.5 }}; }},
+        style: function(f) {{ var int_ = /^(Soleira|Finger|Dique)/.test(f.properties.formacao); return {{ color: int_ ? f.properties.cor : '#000', weight: int_ ? 1.6 : 0.5, fillColor: f.properties.cor, fillOpacity: int_ ? 0.85 : 0.5 }}; }},
         onEachFeature: function(f, layer) {{ layer.bindPopup(f.properties.popup); }},
     }});
     overlaysMapa["Mapa geológico atualizado"] = formacoesLayer;"""
